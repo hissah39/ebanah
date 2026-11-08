@@ -376,6 +376,14 @@ async function toggleMeetingDB(mt){
   if(error){ state.lastError = error.message; return false; }
   return true;
 }
+async function deleteMeetingDB(id){
+  const r1 = await sb.from('attendance').delete().eq('meeting_id', id);
+  if(r1.error){ state.lastError = r1.error.message; return false; }
+  const r2 = await sb.from('meetings').delete().eq('id', id).select();
+  if(r2.error){ state.lastError = r2.error.message; return false; }
+  if(!r2.data || r2.data.length===0){ state.lastError = 'لم يُحذف اللقاء (لا صلاحية حذف)'; return false; }
+  return true;
+}
 async function submitAttendanceDB(meetingId, name, status){
   const { error } = await sb.from('attendance').upsert({
     meeting_id: meetingId,
@@ -577,6 +585,7 @@ function renderAdminMeetings(){
         <button class="btn btn-sm btn-secondary" onclick="viewLog('${mt.id}')">${state.selectedMeetingLog===mt.id?'إخفاء السجل':'السجل'} (${toArabicNumerals(attCount)})</button>
       </div>
       <button class="btn btn-sm btn-secondary" style="margin-top:8px;width:100%;" onclick="openEditMeetingModal('${mt.id}')">تعديل بيانات اللقاء</button>
+      <button class="btn btn-sm btn-outline" style="margin-top:8px;width:100%;color:var(--danger);border-color:var(--danger);" onclick="deleteMeeting('${mt.id}')">حذف اللقاء</button>
     </div>`;
     if(state.selectedMeetingLog===mt.id){
       html += renderMeetingLog(mt.id);
@@ -676,6 +685,15 @@ async function createMeeting(){
   }
 }
 
+async function deleteMeeting(id){
+  const mt = state.meetings.find(m=>m.id===id);
+  if(!mt) return;
+  if(!confirm('حذف اللقاء «'+mt.title+'» نهائيًا مع كل سجل حضوره؟ لا يمكن التراجع.')) return;
+  const ok = await deleteMeetingDB(id);
+  if(ok){ if(state.selectedMeetingLog===id) state.selectedMeetingLog=null; await loadAll(); }
+  else { alert('تعذّر الحذف: '+(state.lastError||'')); }
+  render();
+}
 async function toggleMeeting(id){
   const mt = state.meetings.find(m=>m.id===id);
   if(!mt) return;
