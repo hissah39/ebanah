@@ -319,6 +319,7 @@ function readHijriSelector(idPrefix){
 }
 
 let state = {
+  reportName: '',
   meetings: [],
   attendanceByMeeting: {},   // { meetingId: { participantName: {status, recorded_at} } }
   adminPassword: DEFAULT_PASSWORD,
@@ -803,7 +804,8 @@ function renderAdminStats(){
     <div class="stat-box"><div class="num">${toArabicNumerals(totalAbsent)}</div><div class="lbl">غائبات</div></div>
   </div>
   <div class="card center muted">إجمالي اللقاءات المنشأة: ${toArabicNumerals(totalMeetings)}</div>
-  ${renderFrequentAbsent(closedMeetings)}`;
+  ${renderFrequentAbsent(closedMeetings)}
+  ${renderParticipantReport()}`;
 }
 
 /* رقم اللقاء الذي يبدأ منه احتساب الغياب للمشتركات المضافات متأخرًا (الباقي من اللقاء الأول) */
@@ -824,6 +826,73 @@ const JOINED_AT_MEETING = {
   "هدى الفارس":5,"بثينة الكثيري":5,
   "مرام المقحم":4,"لبنى الراشد":4,"نسيبة الراشد":4,"لينة الراشد":4,"الشيماء الراشد":4,"شهد الراشد":4
 };
+
+/* ===== كشف مشاركة ===== */
+function orderedMeetings(){
+  return state.meetings.slice().sort((a,b)=> String(a.date).localeCompare(String(b.date)) || new Date(a.created_at)-new Date(b.created_at));
+}
+/* يُحسب الغياب من اللقاء الذي انضمت فيه: أقدم بين البداية المحددة وأول لقاء سجّلت فيه */
+function participantReport(n){
+  const ordered = orderedMeetings();
+  let start = JOINED_AT_MEETING[n] || 1;
+  const fromDate = JOINED_FROM_DATE[n] || null;
+  if(JOINED_AT_MEETING[n] || fromDate){
+    ordered.forEach((m,i)=>{
+      const r = (state.attendanceByMeeting[m.id]||{})[n];
+      if(r && (i+1) < start && !fromDate) start = i+1;
+    });
+  }
+  const rows = [];
+  let present=0, excused=0, absent=0;
+  ordered.forEach((mt,i)=>{
+    const num = i+1;
+    const closed = isMeetingClosedFinal(mt);
+    const r = (state.attendanceByMeeting[mt.id]||{})[n];
+    let counted = num >= start;
+    if(fromDate && String(mt.date) < fromDate && !r) counted = false;
+    let status;
+    if(!counted) status = 'before';
+    else if(r && r.status==='present') status = 'present';
+    else if(r && r.status==='excused') status = 'excused';
+    else status = closed ? 'absent' : 'pending';
+    const inPerson = mt.type!=='virtual';
+    if(counted && !inPerson){
+      if(status==='present') present++;
+      else if(status==='excused') excused++;
+      else if(status==='absent') absent++;
+    }
+    rows.push({mt, num, status, inPerson});
+  });
+  return {rows, present, excused, absent};
+}
+function setReportName(v){ state.reportName = v; render(); }
+function renderParticipantReport(){
+  const opts = PARTICIPANTS.map(n=>`<option value="${escapeHtml(n)}" ${state.reportName===n?'selected':''}>${escapeHtml(n)}</option>`).join('');
+  let body = '';
+  if(state.reportName){
+    const rep = participantReport(state.reportName);
+    const lbl = {present:'حاضرة', excused:'اعتذرت', absent:'غائبة', pending:'لم يُقفل بعد', before:'قبل انضمامها'};
+    const cls = {present:'pill-present', excused:'pill-excused', absent:'pill-absent', pending:'pill-pending', before:'pill-pending'};
+    body += `<div class="stat-grid" style="margin-top:12px;">
+      <div class="stat-box"><div class="num">${toArabicNumerals(rep.present)}</div><div class="lbl">حاضرة</div></div>
+      <div class="stat-box"><div class="num">${toArabicNumerals(rep.excused)}</div><div class="lbl">اعتذرت</div></div>
+      <div class="stat-box"><div class="num">${toArabicNumerals(rep.absent)}</div><div class="lbl">غائبة</div></div>
+    </div>
+    <div class="muted center" style="font-size:12px;margin-bottom:8px;">الأرقام تخص اللقاءات عن بُعد فقط، ومن لقاء انضمامها</div>`;
+    if(rep.rows.length===0) body += '<div class="muted center">لا توجد لقاءات</div>';
+    rep.rows.forEach(x=>{
+      const tw = unpackTimeWeekday(x.mt.time);
+      body += `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--line,#e5e5e5);">
+        <div><b>${toArabicNumerals(x.num)}. ${escapeHtml(x.mt.title)}</b>
+          <div class="muted" style="font-size:12px;">${x.inPerson?'حضوري (غير محسوب)':'عن بُعد'} • ${fmtDate(x.mt.date, tw.weekday)}</div></div>
+        <span class="status-pill ${cls[x.status]}">${lbl[x.status]}</span>
+      </div>`;
+    });
+  }
+  return `<div class="card"><label>كشف مشاركة (أيام الحضور والغياب)</label>
+    <select onchange="setReportName(this.value)"><option value="">-- اختاري الاسم --</option>${opts}</select>${body}</div>`;
+}
+
 const EXCLUDED_FROM_ABSENT_LIST = [];
 function renderFrequentAbsent(closedMeetings){
   const list = [];
